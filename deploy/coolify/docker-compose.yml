@@ -1,0 +1,62 @@
+# ============================================================
+# Vocero CRM — Coolify (build pack «Docker Compose» desde el repo)
+#
+# En Coolify: + New → Public/Private Repository → este repo, build pack
+# «Docker Compose», Docker Compose Location: /deploy/coolify/docker-compose.yml
+#
+# Lo único que pones tú: el dominio del servicio `app` en la pestaña
+# General («Domains for app»), con el puerto del contenedor al final:
+#     https://vocero.trantor.app:3000
+# y, si es otro dominio, la variable APP_BASE_URL (sin el :3000).
+#
+# Los secretos los genera Coolify una sola vez (variables mágicas
+# SERVICE_*) y quedan guardados en el servicio. NO las borres ni las
+# regeneres: ENCRYPTION_KEY cifra el token de WhatsApp y la llave de IA.
+#
+# Sin Caddy: el HTTPS lo pone el proxy de Coolify. Sin Nea: se agrega
+# después si quieres que un agente conteste (README → «Tu agente al lado
+# del CRM»).
+# ============================================================
+services:
+  app:
+    image: ghcr.io/kevinrivm/vocero-crm:2.14.1
+    restart: unless-stopped
+    environment:
+      APP_BASE_URL: ${APP_BASE_URL:-https://vocero.trantor.app}
+      DATABASE_URL: postgresql://postgres:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/vocero
+      BETTER_AUTH_SECRET: ${SERVICE_PASSWORD_64_AUTH}
+      ENCRYPTION_KEY: ${SERVICE_REALBASE64_32_CIFRADO}
+      META_WEBHOOK_VERIFY_TOKEN: ${SERVICE_PASSWORD_64_WEBHOOK}
+      META_GRAPH_API_VERSION: ${META_GRAPH_API_VERSION:-v25.0}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      # API pública v1 + MCP (para conectar SuiteCRM u otro sistema).
+      API_V1: ${API_V1:-on}
+      CHANNELS: ${CHANNELS:-}
+      AGENDA: ${AGENDA:-}
+      ATRIBUCION: ${ATRIBUCION:-}
+    volumes:
+      - vocero-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # El HEALTHCHECK (/api/health) y el arranque (migraciones + servidor)
+    # vienen en la imagen.
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES}
+      POSTGRES_DB: vocero
+    volumes:
+      - vocero-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d vocero"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  vocero-data:
+  vocero-pg:
