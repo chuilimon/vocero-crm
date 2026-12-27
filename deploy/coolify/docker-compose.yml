@@ -13,9 +13,12 @@
 # SERVICE_*) y quedan guardados en el servicio. NO las borres ni las
 # regeneres: ENCRYPTION_KEY cifra el token de WhatsApp y la llave de IA.
 #
-# Sin Caddy: el HTTPS lo pone el proxy de Coolify. Sin Nea: se agrega
-# después si quieres que un agente conteste (README → «Tu agente al lado
-# del CRM»).
+# Sin Caddy: el HTTPS lo pone el proxy de Coolify.
+#
+# Nea (el agente que contesta solo) va al lado, sin dominio: deja vacío
+# «Domains for nea». Piensa por el CRM con la llave de Ajustes → IA y
+# contesta solo si enciendes el interruptor en la pantalla Agente.
+# Mientras pruebas, pon tu número en ALLOWED_WA_IDS (p. ej. 5215512345678).
 # ============================================================
 services:
   app:
@@ -34,6 +37,11 @@ services:
       CHANNELS: ${CHANNELS:-}
       AGENDA: ${AGENDA:-}
       ATRIBUCION: ${ATRIBUCION:-}
+      # El cerebro: el servicio `nea` de abajo, por la red interna. La misma
+      # llave la usa Nea para contestarle al CRM por /api/bot/*.
+      BOT_API_KEY: ${SERVICE_PASSWORD_64_BOT}
+      BRAIN_HEALTH_URL: http://nea:8000/health
+      BRAIN_DISPATCH_URL: http://nea:8000/vocero/dispatch
     volumes:
       - vocero-data:/data
     depends_on:
@@ -41,6 +49,23 @@ services:
         condition: service_healthy
     # El HEALTHCHECK (/api/health) y el arranque (migraciones + servidor)
     # vienen en la imagen.
+
+  # El agente. Misma base que el CRM, en su esquema `nea`. Sin dominio.
+  nea:
+    image: ghcr.io/kevinrivm/nea-agent:2.0.2
+    restart: unless-stopped
+    environment:
+      CRM_BASE_URL: http://app:3000
+      CRM_BOT_API_KEY: ${SERVICE_PASSWORD_64_BOT}
+      DATABASE_URL: postgresql://postgres:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/vocero
+      DATABASE_SCHEMA: nea
+      # De respaldo: el modelo que elijas en Ajustes → IA manda.
+      LLM_MODEL: ${LLM_MODEL:-z-ai/glm-5.3-flash}
+      # Vacía = contesta a todos. Con números separados por coma, solo a esos.
+      ALLOWED_WA_IDS: ${ALLOWED_WA_IDS:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   postgres:
     image: postgres:16-alpine
