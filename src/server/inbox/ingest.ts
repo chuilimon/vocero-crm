@@ -27,10 +27,12 @@ import { onLeadActivity } from "@/server/inbox/lead-activity";
 import { despachoActivo } from "@/server/brains/config";
 import { despacharAlCerebro } from "@/server/dispatch/encolar";
 import { pausarIaPorRespuestaManual } from "@/server/inbox/pausa-manual";
+import { cancelarPorEvento } from "@/server/automatizaciones/programados";
 import { devolverALaIaSiToca } from "@/server/inbox/reactivacion";
 import { registrarReaccionWhatsApp } from "@/server/inbox/reacciones";
 import { esReaccionable, type ReaccionDto } from "@/lib/reacciones";
 import { registrarEdicionWhatsApp } from "@/server/inbox/ediciones";
+import { registrarBorradoWhatsApp } from "@/server/inbox/borrados";
 import { payloadPublico, type RemoteMedia } from "@/server/inbox/remote-media";
 import {
   aCitaDto,
@@ -59,9 +61,10 @@ const BUTTON_REPLY_TYPES = new Set(["button", "interactive"]);
 
 /**
  * 074 — Lo único que se ignora: eventos que no son un mensaje para el hilo
- * (avisos del sistema, el saludo de bienvenida, borrados, temporales).
+ * (avisos del sistema, el saludo de bienvenida, temporales). #196: los
+ * borrados (`revoke`) ya no: marcan el mensaje borrado (`borrados.ts`).
  */
-const IGNORED_TYPES = new Set(["system", "request_welcome", "revoke", "ephemeral"]);
+const IGNORED_TYPES = new Set(["system", "request_welcome", "ephemeral"]);
 
 /**
  * 074 — Qué hacer con un mensaje del webhook de WhatsApp según su tipo.
@@ -72,14 +75,16 @@ const IGNORED_TYPES = new Set(["system", "request_welcome", "revoke", "ephemeral
  *   contenido —puede traer datos que nadie pidió guardar— para que el equipo
  *   sepa que llegó y lo abra en el teléfono. No despierta al cerebro.
  * - `edicion`: cambia un mensaje que ya existe (`ediciones.ts`).
+ * - `borrado`: marca como borrado un mensaje que ya existe (`borrados.ts`).
  * - `reaccion`: tampoco es un mensaje; tiene su propio camino.
  * - `ignorar`: no es un mensaje.
  */
 export function tipoDeEntrante(
   type: string
-): "normal" | "sin_vista" | "edicion" | "reaccion" | "ignorar" {
+): "normal" | "sin_vista" | "edicion" | "borrado" | "reaccion" | "ignorar" {
   if (SUPPORTED_TYPES.has(type) || BUTTON_REPLY_TYPES.has(type)) return "normal";
   if (type === "edit") return "edicion";
+  if (type === "revoke") return "borrado";
   if (type === "reaction") return "reaccion";
   if (IGNORED_TYPES.has(type)) return "ignorar";
   return "sin_vista";
@@ -206,7 +211,7 @@ export function mediaInputFrom(msg: WebhookMessage): MediaInput | null {
  * Crea el media_asset de un mensaje recién insertado y dispara la descarga en
  * segundo plano si hay binario. Jamás lanza hacia el webhook (FR-013).
  */
-async function attachMediaAsset(
+export async function attachMediaAsset(
   organizationId: string,
   messageId: string,
   media: MediaInput
@@ -232,7 +237,7 @@ async function attachMediaAsset(
     await db
       .update(schema.message)
       .set({ mediaAssetId: asset.id })
-      .where(eq(schema.message.id, messageId));
+      .where(and(eq(schema.message.organizationId, organizationId), eq(schema.message.id, messageId)));
     if (asset.fetchStatus === "pending") {
       // Descarga in-process, sin bloquear la ingesta; on-demand reintenta.
       // 044: al terminar se avisa a la bandeja, que pintó «descargando…».
@@ -355,6 +360,14 @@ export async function processMessagesValue(value: WebhookValue): Promise<void> {
       });
       continue;
     }
+    // #196: el cliente borró un mensaje suyo. No es un mensaje nuevo.
+    if (clase === "borrado") {
+      await registrarBorradoWhatsApp(organizationId, msg, {
+        tipo: "cliente",
+        contacts: value.contacts,
+      });
+      continue;
+    }
     if (clase === "sin_vista") {
       const quien = resolveIdentity(msg, value.contacts);
       if (!quien) {
@@ -434,6 +447,11 @@ export async function processEchoesValue(value: WebhookValue): Promise<void> {
     // 074: alguien del negocio editó desde el teléfono un mensaje suyo.
     if (clase === "edicion") {
       await registrarEdicionWhatsApp(credentials.organizationId, echo, { tipo: "negocio" });
+      continue;
+    }
+    // #196: alguien del negocio borró desde el teléfono un mensaje suyo.
+    if (clase === "borrado") {
+      await registrarBorradoWhatsApp(credentials.organizationId, echo, { tipo: "negocio" });
       continue;
     }
     if (clase !== "normal" && clase !== "sin_vista") continue;
@@ -622,6 +640,8 @@ export async function ingestInboundMessage(input: {
     .where(eq(schema.conversation.id, conversation.id));
 
   await onLeadActivity(organizationId, contact.id, waTimestamp);
+  // 085: el cliente escribió antes de la hora: lo programado se cancela.
+  await cancelarPorEvento(organizationId, conversation.id, "cliente_escribio");
 
   publish(organizationId, {
     type: "message.new",
@@ -736,6 +756,8 @@ export function serializeMessage(
     editedAt: m.editedAt ? m.editedAt.toISOString() : null,
     /** 074: lo que decía antes de la primera edición. */
     originalText: m.editedAt ? m.originalText : null,
+    /** #196: hora en que quien lo mandó lo borró en WhatsApp, o null. */
+    deletedAt: m.deletedAt ? m.deletedAt.toISOString() : null,
     createdAt: (m.waTimestamp ?? m.createdAt).toISOString(),
   };
 }
