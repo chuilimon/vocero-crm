@@ -22,10 +22,10 @@
 # ============================================================
 services:
   app:
-    image: ghcr.io/kevinrivm/vocero-crm:2.14.1
+    image: ghcr.io/kevinrivm/vocero-crm:2.18.0
     restart: unless-stopped
     environment:
-      APP_BASE_URL: ${APP_BASE_URL:-https://vocero.trantor.app}
+      APP_BASE_URL: ${APP_BASE_URL:-https://vocero.dev.mendigo.cloud}
       DATABASE_URL: postgresql://postgres:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/vocero
       BETTER_AUTH_SECRET: ${SERVICE_PASSWORD_64_AUTH}
       ENCRYPTION_KEY: ${SERVICE_REALBASE64_32_CIFRADO}
@@ -37,6 +37,7 @@ services:
       CHANNELS: ${CHANNELS:-}
       AGENDA: ${AGENDA:-}
       ATRIBUCION: ${ATRIBUCION:-}
+      AUTOMATIZACIONES: ${AUTOMATIZACIONES:-}
       # El cerebro: el servicio `nea` de abajo, por la red interna. La misma
       # llave la usa Nea para contestarle al CRM por /api/bot/*.
       BOT_API_KEY: ${SERVICE_PASSWORD_64_BOT}
@@ -52,7 +53,7 @@ services:
 
   # El agente. Misma base que el CRM, en su esquema `nea`. Sin dominio.
   nea:
-    image: ghcr.io/kevinrivm/nea-agent:2.0.2
+    image: ghcr.io/kevinrivm/nea-agent:2.1.0
     restart: unless-stopped
     environment:
       CRM_BASE_URL: http://app:3000
